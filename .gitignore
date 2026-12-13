@@ -33,3 +33,9 @@ rustcord.exe.keep
 .claude/
 .vscode/
 .idea/
+
+# Knowledge graph output.
+graphify-out/
+
+# Implementation planning.
+IMPLEMENTATION_PLAN.md

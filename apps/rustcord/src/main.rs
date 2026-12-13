@@ -33,6 +33,7 @@ mod palette;
 mod shortcodes;
 mod spellcheck;
 mod highlight;
+mod global_hotkey;
 mod hotkey;
 #[cfg(target_os = "linux")]
 mod linux;

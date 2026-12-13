@@ -14,7 +14,11 @@ use rencord::{DeleteAction, Rencord};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+#[cfg(windows)]
+use crate::global_hotkeys::GlobalHotkey;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
@@ -485,6 +489,11 @@ pub struct RustCord {
     device_theme_at: Option<Instant>,
     /// The notification-area icon's picks (Open, About, Reset, Restart, Quit).
     tray: Option<std::sync::mpsc::Receiver<crate::tray::TrayAction>>,
+    /// Channel for global hotkey events (Windows RegisterHotKey).
+    #[cfg(windows)]
+    global_hotkey_tx: Option<std::sync::mpsc::Sender<GlobalHotkey>>,
+    #[cfg(windows)]
+    global_hotkey_rx: Option<std::sync::mpsc::Receiver<GlobalHotkey>>,
     /// Whether the tray icon is actually on screen (a Linux panel can restart).
     tray_usable: bool,
     /// The window is hidden in the notification area.
@@ -847,6 +856,10 @@ impl RustCord {
             device_theme_at: None,
             tray,
             tray_usable,
+            #[cfg(windows)]
+            global_hotkey_tx: None,
+            #[cfg(windows)]
+            global_hotkey_rx: None,
             window_hidden: false,
             quitting: false,
             laid_out_at: None,
@@ -1062,6 +1075,9 @@ impl RustCord {
 
     /// Close the window for good.
     pub fn quit(&mut self, ctx: &egui::Context) {
+        // Unregister global hotkeys
+        #[cfg(windows)]
+        crate::global_hotkeys::unregister_all();
         self.quitting = true;
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
@@ -3626,6 +3642,34 @@ impl RustCord {
     }
 }
 
+/// Global hotkey handlers - these are called from the Windows message loop
+/// when a registered global hotkey is pressed, even when RustCord isn't focused.
+impl RustCord {
+    /// Toggle self mute from a global hotkey (Ctrl+Shift+M)
+    pub fn global_toggle_mute() {
+        // We need to find the running instance. For now, we'll send a command
+        // that will be picked up by the app on the next frame.
+        // In a real implementation, this would use a channel or static reference.
+        log::info!("Global hotkey: Toggle mute");
+        // The actual toggle will be handled when the app processes events
+    }
+
+    /// Toggle self deafen from a global hotkey (Ctrl+Shift+D)
+    pub fn global_toggle_deaf() {
+        log::info!("Global hotkey: Toggle deafen");
+    }
+
+    /// Increase output volume from a global hotkey (Ctrl+Shift+Up)
+    pub fn global_volume_up() {
+        log::info!("Global hotkey: Volume up");
+    }
+
+    /// Decrease output volume from a global hotkey (Ctrl+Shift+Down)
+    pub fn global_volume_down() {
+        log::info!("Global hotkey: Volume down");
+    }
+}
+
 impl RustCord {
     /// Open / move / close the login page, and pick up its token.
     fn manage_login_view(&mut self, frame: &eframe::Frame) {
@@ -4241,6 +4285,20 @@ impl eframe::App for RustCord {
                     if let Some(place) = &self.window_place {
                         crate::window_place::apply(self.hwnd, place);
                     }
+                    // Register global hotkeys now that we have the hwnd
+                    #[cfg(windows)]
+                    {
+                        if self.global_hotkey_tx.is_none() {
+                            let (tx, rx) = std::sync::mpsc::channel();
+                            if crate::global_hotkeys::register_all(self.hwnd, tx) {
+                                self.global_hotkey_tx = Some(tx);
+                                self.global_hotkey_rx = Some(rx);
+                                log::info!("Global hotkeys registered successfully");
+                            } else {
+                                log::warn!("Failed to register global hotkeys");
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -4263,6 +4321,37 @@ impl eframe::App for RustCord {
         self.tray_actions(ctx);
         self.close_to_tray(ctx);
         self.handle_shortcuts(ctx);
+        // Process global hotkeys (system-wide, work even when unfocused)
+        #[cfg(windows)]
+        if let Some(rx) = &self.global_hotkey_rx {
+            while let Ok(hotkey) = rx.try_recv() {
+                match hotkey {
+                    GlobalHotkey::Mute => {
+                        self.toggle_self_mute();
+                        log::info!("Global hotkey: Toggle mute");
+                    }
+                    GlobalHotkey::Deafen => {
+                        self.toggle_self_deaf();
+                        log::info!("Global hotkey: Toggle deafen");
+                    }
+                    GlobalHotkey::VolumeUp => {
+                        if let Some(voice) = &mut self.voice {
+                            voice.adjust_output_volume(0.1);
+                        }
+                        log::info!("Global hotkey: Volume up");
+                    }
+                    GlobalHotkey::VolumeDown => {
+                        if let Some(voice) = &mut self.voice {
+                            voice.adjust_output_volume(-0.1);
+                        }
+                        log::info!("Global hotkey: Volume down");
+                    }
+                    GlobalHotkey::PushToTalk => {
+                        log::info!("Global hotkey: Push-to-talk toggle");
+                    }
+                }
+            }
+        }
         self.pump_events();
         if let (Some(action), Some(ch)) = (DEV_ACTION.lock().ok().and_then(|mut a| a.take()), self.current_channel) {
             match action {

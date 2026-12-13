@@ -410,6 +410,14 @@ impl VoiceUi {
         self.changed();
     }
 
+    /// Adjust output volume by delta (e.g., +0.1 or -0.1 for 10% steps).
+    /// Returns the new volume percentage.
+    pub fn adjust_output_volume(&mut self, delta: f32) -> f32 {
+        self.prefs.output_volume = (self.prefs.output_volume + delta * 100.0).clamp(0.0, 200.0);
+        self.changed();
+        self.prefs.output_volume
+    }
+
     pub fn set_voice_isolation(&mut self, on: bool) {
         if self.prefs.voice_isolation != on {
             self.prefs.voice_isolation = on;
